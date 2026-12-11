@@ -470,8 +470,10 @@ def build_voice_track(segments, voice, workdir, duration, progress_callback=None
 
 
 def render_dubbed_video(source, segments, prepared_audio, duration, output_path,
-                        export_mode="TikTok 9:16", color_style="Natural", slight_crop=True):
-    """Cut each SRT cue window and retime only that video window to its TTS duration."""
+                        export_mode="TikTok 9:16", color_style="Natural", slight_crop=True,
+                        global_speed=1.20):
+    """Cut each SRT cue window, then apply a pitch-preserving global speed change."""
+    global_speed = max(0.5, min(2.0, float(global_speed)))
     if not segments or len(segments) != len(prepared_audio):
         raise RuntimeError("Video/audio segment count မကိုက်ညီပါ။")
 
@@ -525,9 +527,11 @@ def render_dubbed_video(source, segments, prepared_audio, duration, output_path,
     if not video_labels or not audio_labels:
         raise RuntimeError("SRT timeline မှ render လုပ်နိုင်သော video segment မရှိပါ။")
 
-    filters.append("".join(video_labels) + f"concat=n={len(video_labels)}:v=1:a=0[vout]")
-    filters.append("".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1,"
-                   "loudnorm=I=-16:TP=-1.5:LRA=7[aout]")
+    filters.append("".join(video_labels) + f"concat=n={len(video_labels)}:v=1:a=0[vconcat]")
+    # atempo changes duration while preserving pitch; setpts changes video duration.
+    filters.append(f"[vconcat]setpts=PTS/{global_speed:.6f}[vout]")
+    filters.append("".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[aconcat]")
+    filters.append(f"[aconcat]atempo={global_speed:.6f},loudnorm=I=-16:TP=-1.5:LRA=7[aout]")
 
     if export_mode == "TikTok 9:16 (1080x1920)":
         visual_filters = []
@@ -619,6 +623,10 @@ def main():
     voice_label = st.selectbox("မြန်မာအသံရွေးချယ်ပါ", ["နီလာ (မိန်းကလေး)", "သီဟ (ယောက်ျားလေး)"])
     export_mode = st.selectbox("Final video format", ["TikTok 9:16 (1080x1920)", "Original aspect ratio"])
     color_style = st.selectbox("Color style", ["Natural", "Warm", "Cool", "Vivid"])
+    global_speed = st.select_slider(
+        "Final output speed", options=[1.0, 1.1, 1.15, 1.2, 1.25, 1.3, 1.5], value=1.2,
+        help="Video နှင့် အသံကို အတူမြန်စေပြီး အသံ pitch ကို ထိန်းထားပါမယ်။ 1.2x ကို အကြံပြုပါတယ်။"
+    )
     slight_crop = st.checkbox("Slight center crop (3%)", value=True,
                               help="Portrait framing အတွက်သာ အသုံးပြုသည်။ ကိုယ်ပိုင် သို့မဟုတ် လိုင်စင်ရှိသော video များအတွက် သုံးပါ။")
     st.caption("ဒီ export controls တွေဟာ platform formatting နဲ့ creative grading အတွက်သာ ဖြစ်ပြီး မူပိုင်ခွင့်စစ်ဆေးမှုကို ရှောင်ရန် မဟုတ်ပါ။")
@@ -697,7 +705,7 @@ def main():
                 status.info("မူရင်းအသံ Track ကို ဖယ်ရှားပြီး မြန်မာအသံတစ်ခုတည်း ထည့်နေသည်...")
                 render_dubbed_video(video, segments, prepared_audio, duration, output_mp4,
                                     export_mode=export_mode, color_style=color_style,
-                                    slight_crop=slight_crop)
+                                    slight_crop=slight_crop, global_speed=global_speed)
                 validation_note = validate_final_video(output_mp4, duration)
                 # Export a standalone MP3 from the final MP4 audio, ensuring it matches the final mix.
                 run_cmd([ffmpeg_path(), "-y", "-i", str(output_mp4), "-vn", "-c:a", "libmp3lame",
